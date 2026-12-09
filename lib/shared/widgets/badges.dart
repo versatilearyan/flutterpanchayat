@@ -438,34 +438,24 @@ class CharmBadge extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<int>(valueListenable: charmLadderVersion, builder: (context, _, _) => _build(context));
 
   Widget _build(BuildContext context) {
-    final tier = charmTierOf(points, legacy: legacy);
-    if (tier == null) {
-      if (!showCount) return const SizedBox.shrink();
-      return Container(
-        padding: EdgeInsets.symmetric(horizontal: large ? 10 : 6, vertical: large ? 4 : 3),
-        decoration: BoxDecoration(
-          color: light ? const Color(0xFFFDF3DC) : Colors.white.withValues(alpha: .08),
-          borderRadius: BorderRadius.circular(99),
-          border: light ? null : Border.all(color: Colors.white.withValues(alpha: .12)),
-        ),
-        child: Text('${fmtIn(points)} charm', style: body(large ? 11.5 : 10, weight: FontWeight.w800, color: light ? const Color(0xFFB07A1E) : const Color(0xFFF3E6CF), height: 1)),
-      );
-    }
+    final reached = charmTierOf(points, legacy: legacy);
+    // Below the first level: profiles and the room card still show the count inside the first level's badge (owner,
+    // 2026-12-09: the badge, never a bare "12,55,279 charm"); elsewhere nothing yet
+    if (reached == null && !showCount) return const SizedBox.shrink();
+    final tier = reached ?? charmTiersFor(legacy).first;
     final deep = _deepOf(tier.rank);
     final ratio = _ratioOf(tier.rank);
-    // Uploaded pictures belong to the admin ladder, not the original one
-    final icon = legacy == false ? charmIcons[tier.rank] : null;
+    // The admins' uploaded picture for this level, on both ladders (the original one keeps its points, owner 2026-12-09)
+    final icon = charmIcons[tier.rank];
     if (icon != null) {
       // The admins' own picture for this level, with the count after it on profiles
       final h = large ? 26.0 : (showCount ? 22.0 : 16.0);
       if (!showCount) return Tooltip(message: 'Charm ${tier.name}', child: _iconPic(icon, h));
+      // The count written inside the uploaded badge, like the app's own art (owner, 2026-12-09)
+      final count = points >= 1000000 ? '${(points / 1000000).toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '')}M' : '$points';
       return Tooltip(
         message: 'Charm ${tier.name} · ${fmtIn(points)} points',
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          _iconPic(icon, h),
-          const SizedBox(width: 4),
-          Text(fmtIn(points), style: body(large ? 11.5 : 10, weight: FontWeight.w800, color: light ? const Color(0xFFB07A1E) : const Color(0xFFF3E6CF), height: 1)),
-        ]),
+        child: _UploadedCount(url: icon, count: count, h: ((large ? 22 : 17) * 1.35).roundToDouble(), deep: deep),
       );
     }
     if (!showCount) {
@@ -531,7 +521,7 @@ class CharmLevelArt extends StatelessWidget {
   final int rank;
   final double size;
 
-  /// Which ladder (see [charmTiersFor]): uploaded pictures are drawn only for the admin one.
+  /// Which ladder (see [charmTiersFor]). Uploaded pictures are drawn for both.
   final bool? legacy;
   const CharmLevelArt({super.key, required this.rank, this.size = 22, this.legacy});
 
@@ -540,9 +530,7 @@ class CharmLevelArt extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<int>(valueListenable: charmLadderVersion, builder: (context, _, _) => _build(context));
 
   Widget _build(BuildContext context) {
-    if (legacy == false) {
-      if (charmIcons[rank] case final icon?) return _iconPic(icon, size);
-    }
+    if (charmIcons[rank] case final icon?) return _iconPic(icon, size);
     final ratio = _ratioOf(rank);
     if (rank == 1) return Image.asset('assets/art/charm/1.png', height: size, width: size * ratio, fit: BoxFit.contain);
     return const CharmBadge(points: 0)._art(rank, size, ratio, '$rank', _deepOf(rank), left: .47, right: .09, size: size * .56, emblem: null);
@@ -628,4 +616,83 @@ class _CharmIconPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CharmIconPainter old) => old.kind != kind;
+}
+
+
+/// A badge picture uploaded in Admin > Charm levels with the charm count written on it. A wide badge (emblem left, pill
+/// right) gets it in the pill; a round or square one (a crown) in its middle. Its shape is read once it has loaded.
+class _UploadedCount extends StatefulWidget {
+  final String url, count;
+  final double h;
+  final Color deep;
+  const _UploadedCount({required this.url, required this.count, required this.h, required this.deep});
+
+  static final Map<String, double> _ratios = {};
+
+  @override
+  State<_UploadedCount> createState() => _UploadedCountState();
+}
+
+class _UploadedCountState extends State<_UploadedCount> {
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_UploadedCount._ratios.containsKey(widget.url)) return;
+    final stream = _stream = NetworkImage(widget.url).resolve(ImageConfiguration.empty);
+    final l = _listener = ImageStreamListener((info, _) {
+      final w = info.image.width, h = info.image.height;
+      if (w > 0 && h > 0) {
+        _UploadedCount._ratios[widget.url] = w / h;
+        if (mounted) setState(() {});
+      }
+    }, onError: (_, _) {});
+    stream.addListener(l);
+  }
+
+  @override
+  void dispose() {
+    if (_listener case final l?) _stream?.removeListener(l);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = _UploadedCount._ratios[widget.url] ?? 2.8;
+    final h = widget.h, w = (h * r).roundToDouble();
+    final wide = r >= 1.8;
+    final c = widget.count;
+    final fs = h * (wide ? (c.length > 5 ? .33 : c.length > 4 ? .38 : .44) : (c.length > 4 ? .26 : .32));
+    return SizedBox(
+      width: w,
+      height: h,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned.fill(child: _iconPic(widget.url, h)),
+        Positioned(
+          left: w * (wide ? .46 : .08),
+          right: w * (wide ? .09 : .08),
+          top: 0,
+          bottom: 0,
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Stack(children: [
+                Text(c,
+                    style: display(fs, weight: FontWeight.w900, height: 1).copyWith(
+                      fontStyle: FontStyle.italic,
+                      foreground: Paint()
+                        ..style = PaintingStyle.stroke
+                        ..strokeWidth = (h / 14).clamp(1.5, 4)
+                        ..color = widget.deep,
+                    )),
+                Text(c, style: display(fs, weight: FontWeight.w900, color: Colors.white, height: 1).copyWith(fontStyle: FontStyle.italic, shadows: const [Shadow(color: Color(0x99000000), blurRadius: 3, offset: Offset(0, 1))])),
+              ]),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
 }

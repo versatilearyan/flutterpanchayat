@@ -547,7 +547,15 @@ class _SvgaGiftState extends State<_SvgaGift> with SingleTickerProviderStateMixi
       setState(() => _state = 'playing');
       if (widget.gift.soundUrl case final s?) {
         // Silent while the room's speaker is off
-        _sound = AudioPlayer()..play(UrlSource(s), volume: RoomSession.silent.value ? 0 : 1).catchError((_) {});
+        // Mixed with the room's call, never taking the phone's audio focus: a gift sound that took it left the room
+        // silent after the gift (owner, 2026-12-09)
+        final a = _sound = AudioPlayer();
+        unawaited(() async {
+          try {
+            await a.setAudioContext(giftSoundContext);
+            await a.play(UrlSource(s), volume: RoomSession.silent.value ? 0 : 1);
+          } catch (_) {}
+        }());
         RoomSession.silent.addListener(_hush);
       }
       await _c.forward(from: 0);
@@ -614,7 +622,9 @@ class _VideoGiftState extends State<_VideoGift> {
       // The phone's own copy when it was downloaded ahead
       final kept = await NetImageCache.kept(url);
       if (!mounted) return;
-      _ctl = kept != null ? VideoPlayerController.file(kept) : VideoPlayerController.networkUrl(Uri.parse(url));
+      // Mixed with the room's call (a video gift that took the audio focus left the room silent after it)
+      final opts = VideoPlayerOptions(mixWithOthers: true);
+      _ctl = kept != null ? VideoPlayerController.file(kept, videoPlayerOptions: opts) : VideoPlayerController.networkUrl(Uri.parse(url), videoPlayerOptions: opts);
       await _v.initialize();
       if (!mounted) return;
       RoomSession.silent.addListener(_hush);
@@ -1135,3 +1145,15 @@ Future<void> warmRoomGifts(BuildContext context, List<Gift> catalog) async {
     await warmGiftAnimationNow(context, u);
   }
 }
+
+/// Gift sounds play alongside the room's voice call: no audio focus (taking it silenced the call after the gift).
+final giftSoundContext = AudioContext(
+  android: const AudioContextAndroid(
+    isSpeakerphoneOn: false,
+    stayAwake: false,
+    contentType: AndroidContentType.sonification,
+    usageType: AndroidUsageType.media,
+    audioFocus: AndroidAudioFocus.none,
+  ),
+  iOS: AudioContextIOS(category: AVAudioSessionCategory.playAndRecord, options: const {AVAudioSessionOptions.mixWithOthers, AVAudioSessionOptions.defaultToSpeaker}),
+);

@@ -3,6 +3,7 @@
 /// Add friend, Message and Gift at the bottom. Opening it leaves one footprint (POST /api/v1/visitors/{id}).
 library;
 
+import 'package:panchayat/features/profile/data/remarks.dart';
 import 'package:panchayat/features/newbie/ui/newbie_room_ui.dart';
 import 'package:panchayat/features/newbie/data/newbie_api.dart';
 import 'package:panchayat/features/parivar/ui/parivar_tag.dart';
@@ -39,6 +40,7 @@ import 'package:panchayat/features/profile/ui/titles.dart' show WornTitles;
 import 'package:panchayat/shared/widgets/net_image.dart';
 import 'package:panchayat/features/voice_rooms/data/voice_rooms_api.dart' show VoiceRoom, getPublicRooms, RoomRelations;
 import 'package:panchayat/features/voice_rooms/ui/voice_room_screen.dart' show openRoom;
+import 'package:panchayat/features/voice_rooms/ui/widgets/couple_room.dart' show isCoupleRoomOf;
 import 'package:panchayat/features/voice_rooms/ui/widgets/room_cover.dart' show RoomCover;
 
 /// Opens [userId]'s profile page. Your own id opens nothing new: your Profile tab is that page.
@@ -229,10 +231,16 @@ class _Hero extends StatelessWidget {
   final VoidCallback onBack;
   const _Hero({required this.p, required this.uid, required this.onBack});
 
+  // Redrawn when you change the name you gave them
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(valueListenable: Remarks.version, builder: (context, _, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final d = p ?? const <String, dynamic>{};
-    final name = str(d['fullName']) ?? str(d['name']) ?? '';
+    final ownName = str(d['fullName']) ?? str(d['name']) ?? '';
+    // The private name you gave them wins (only you see it); their own name shows beside it
+    final remark = Remarks.of(uid);
+    final name = remark ?? ownName;
     final banner = httpsUrl(d['bannerUrl']);
     final avatar = httpsUrl(d['avatarUrl']);
     final official = str(d['officialCode']);
@@ -356,6 +364,12 @@ class _Hero extends StatelessWidget {
                       ).copyWith(decoration: banned ? TextDecoration.lineThrough : null, decorationColor: const Color(0xB3FF6B6B)),
                     ),
                   )),
+                  if (remark != null && ownName.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(color: P.fg(.08), borderRadius: BorderRadius.circular(6)),
+                      child: Text('($ownName)', style: body(11.5, weight: FontWeight.w600, color: P.cream.withValues(alpha: .7))),
+                    ),
                   if (banned)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1331,17 +1345,19 @@ class ProfilePanels extends StatelessWidget {
 /* ---------------- Rooms (UserProfile.tsx Rooms panel + UserRoomsScreen) ---------------- */
 
 /// The room they host and, for you, the rooms you joined or follow (from the live room list).
-Future<({VoiceRoom? mine, List<VoiceRoom> joined})> _userRooms(String uid, bool me) async {
+Future<({List<VoiceRoom> hosting, List<VoiceRoom> joined})> _userRooms(String uid, bool me) async {
   final all = await getPublicRooms();
   if (me) await RoomRelations.instance.load();
-  final hosted = all.where((r) => r.ownerId == uid).toList();
-  final mine = hosted.firstOrNull;
+  // Their own room, plus their Couple Room (either partner's)
+  final normal = all.where((r) => r.ownerId == uid && !isCoupleRoomOf(r, uid)).toList();
+  final hosting = [?(normal.where((r) => !r.temporary).firstOrNull ?? normal.firstOrNull), ...all.where((r) => isCoupleRoomOf(r, uid))];
+  final ids = {for (final r in hosting) r.id};
   final rel = RoomRelations.instance;
   final joined = [
     for (final r in all)
-      if (r.id != mine?.id && (me ? (rel.joined.contains(r.id) || rel.followed.contains(r.id)) : r.ownerId == uid)) r,
+      if (!ids.contains(r.id) && (me ? (rel.joined.contains(r.id) || rel.followed.contains(r.id)) : r.ownerId == uid)) r,
   ];
-  return (mine: mine, joined: joined);
+  return (hosting: hosting, joined: joined);
 }
 
 class _RoomsPanel extends StatefulWidget {
@@ -1362,7 +1378,7 @@ class _RoomsPanelState extends State<_RoomsPanel> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _userRooms(widget.uid, _me).then((r) {
-        if (mounted) setState(() => _rooms = [?r.mine, ...r.joined]);
+        if (mounted) setState(() => _rooms = [...r.hosting, ...r.joined]);
       }, onError: (_) {
         if (mounted) setState(() => _rooms = const []);
       });
@@ -1418,13 +1434,13 @@ class _UserRoomsPage extends StatefulWidget {
 }
 
 class _UserRoomsPageState extends State<_UserRoomsPage> {
-  ({VoiceRoom? mine, List<VoiceRoom> joined})? _r;
+  ({List<VoiceRoom> hosting, List<VoiceRoom> joined})? _r;
 
   @override
   void initState() {
     super.initState();
     _userRooms(widget.uid, widget.me).then((r) => mounted ? setState(() => _r = r) : null, onError: (_) {
-      if (mounted) setState(() => _r = (mine: null, joined: const []));
+      if (mounted) setState(() => _r = (hosting: const [], joined: const []));
     });
   }
 
@@ -1498,7 +1514,7 @@ class _UserRoomsPageState extends State<_UserRoomsPage> {
           ? Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: P.gold)))
           : ListView(padding: const EdgeInsets.only(bottom: 32), children: [
               _label('Hosting'),
-              _box([if (r.mine != null) _row(r.mine!)], 'No room yet.'),
+              _box([for (final x in r.hosting) _row(x)], 'No room yet.'),
               _label('Joined'),
               _box([for (final x in r.joined) _row(x)], 'No rooms joined yet.'),
             ]),

@@ -20,6 +20,7 @@ import 'package:panchayat/features/voice_rooms/state/rooms_store.dart';
 import 'package:panchayat/core/theme/theme.dart';
 import 'package:panchayat/shared/widgets/common.dart';
 import 'package:panchayat/features/newbie/ui/newbie_rooms.dart';
+import 'package:panchayat/features/voice_rooms/ui/widgets/couple_room.dart' show CoupleRoomTag, isCoupleRoom, isCoupleRoomOf, shownRoomName;
 import 'package:panchayat/features/voice_rooms/ui/widgets/room_cards.dart';
 import 'package:panchayat/features/voice_rooms/ui/widgets/room_cover.dart';
 import 'package:panchayat/features/voice_rooms/ui/room_placeholder.dart';
@@ -458,7 +459,10 @@ class _MyRoomTabState extends State<_MyRoomTab> {
   @override
   Widget build(BuildContext context) {
     final store = RoomsScope.of(context);
-    final mine = widget.myId == null ? null : store.rooms.where((r) => r.ownerId == widget.myId).firstOrNull;
+    // Your own room(s), and your Couple Room as well (either partner's, whoever made it)
+    final own = widget.myId == null ? const <VoiceRoom>[] : store.rooms.where((r) => r.ownerId == widget.myId && !isCoupleRoomOf(r, widget.myId)).toList();
+    final couples = store.rooms.where((r) => isCoupleRoomOf(r, widget.myId)).toList();
+    final shown = {for (final r in own) r.id, for (final r in couples) r.id};
     return ListenableBuilder(
       listenable: Listenable.merge([RecentRooms.instance, RoomRelations.instance]),
       builder: (context, _) {
@@ -467,12 +471,19 @@ class _MyRoomTabState extends State<_MyRoomTab> {
         final byId = {for (final r in store.rooms) r.id: r};
         // Recents: rooms you opened on this phone; Joined / Following: from the server (other devices too), as the web
         final list = _tab == 'Recents'
-            ? recent.map((id) => byId[id]).whereType<VoiceRoom>().where((r) => r.id != mine?.id).toList()
-            : store.rooms.where((r) => r.id != mine?.id && r.ownerId != widget.myId && (_tab == 'Joined' ? rel.joined : rel.followed).contains(r.id)).toList();
+            ? recent.map((id) => byId[id]).whereType<VoiceRoom>().where((r) => !shown.contains(r.id)).toList()
+            : store.rooms.where((r) => !shown.contains(r.id) && r.ownerId != widget.myId && (_tab == 'Joined' ? rel.joined : rel.followed).contains(r.id)).toList();
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: mine != null ? _MineCard(room: mine) : _CreateCard(onTap: widget.onCreate),
+            child: Column(children: [
+              if (own.isEmpty) _CreateCard(onTap: widget.onCreate),
+              for (final (i, r) in [...own, ...couples].indexed)
+                Padding(
+                  padding: EdgeInsets.only(top: i > 0 || own.isEmpty ? 12 : 0),
+                  child: _MineCard(room: r),
+                ),
+            ]),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
@@ -531,11 +542,12 @@ class _MineCard extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(room.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: display(17, weight: FontWeight.w700)),
+                    Text(shownRoomName(room), maxLines: 1, overflow: TextOverflow.ellipsis, style: display(17, weight: FontWeight.w700)),
                     const SizedBox(height: 4),
                     Row(children: [
                       Text(_typeLabel(room.roomType), style: body(11.5, weight: FontWeight.w700, color: P.coral)),
                       const SizedBox(width: 6),
+                      if (isCoupleRoom(room)) ...[const CoupleRoomTag(), const SizedBox(width: 6)],
                       Flexible(child: Text('ID ${publicRoomId(room.id)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: body(11.5, color: P.muted))),
                     ]),
                   ]),
@@ -548,7 +560,7 @@ class _MineCard extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
                 decoration: BoxDecoration(color: P.coral, borderRadius: BorderRadius.only(bottomLeft: Radius.circular(12))),
-                child: Text('My room', style: body(10.5, weight: FontWeight.w700, color: Colors.white)),
+                child: Text(isCoupleRoom(room) ? 'Couple room' : 'My room', style: body(10.5, weight: FontWeight.w700, color: Colors.white)),
               ),
             ),
           ]),

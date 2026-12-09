@@ -500,7 +500,7 @@ class _AddVideoState extends State<_AddVideo> {
   Widget build(BuildContext context) {
     final ok = _state == 'ok';
     return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -633,14 +633,6 @@ class _AddVideoState extends State<_AddVideo> {
                       if (err != null) showToast(context, err);
                       Navigator.pop(context);
                     },
-            ),
-          ),
-          const SizedBox(height: 12),
-          Center(
-            child: Text(
-              'Playback is local to your device in this preview. Syncing with others needs a live service.',
-              textAlign: TextAlign.center,
-              style: body(11, color: P.muted, height: 1.35),
             ),
           ),
         ],

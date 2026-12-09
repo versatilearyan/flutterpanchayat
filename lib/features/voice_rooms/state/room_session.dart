@@ -239,13 +239,33 @@ class RoomSession extends ChangeNotifier {
     }
     for (final e in [..._waiting.entries]) {
       final p = present[e.key];
-      if (p?.entryUrl != null) {
+      // What we know about them (their profile may have brought the entry banner the room's list didn't)
+      final url = p?.entryUrl ?? (p == null ? null : people[e.key]?.entryUrl);
+      if (url != null && url.isNotEmpty) {
         _waiting.remove(e.key);
-        play(e.key);
+        entryQueue.add((e.key, url, _entrySeq++));
       } else if (p == null || e.value < now) {
         _waiting.remove(e.key);
       }
     }
+  }
+
+  /// Plays the entry banners of newcomers whose banner just became known (their profile loaded).
+  void _playWaiting() {
+    if (_waiting.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var added = false;
+    for (final e in [..._waiting.entries]) {
+      final url = people[e.key]?.entryUrl;
+      if (url != null && url.isNotEmpty && (online.contains(e.key) || e.key == myId)) {
+        _waiting.remove(e.key);
+        entryQueue.add((e.key, url, _entrySeq++));
+        added = true;
+      } else if (e.value < now) {
+        _waiting.remove(e.key);
+      }
+    }
+    if (added) _notify();
   }
 
   lk.Room? _lk;
@@ -276,7 +296,7 @@ class RoomSession extends ChangeNotifier {
     if (p == null || pr == null) return p;
     return RoomPerson(
       userId: p.userId,
-      name: p.name,
+      name: p.ownName,
       avatarUrl: p.avatarUrl,
       role: p.role,
       frameUrl: p.frameUrl,
@@ -380,16 +400,19 @@ class RoomSession extends ChangeNotifier {
       final old = people[id];
       people[id] = RoomPerson(
         userId: id,
-        name: p.fullName ?? old?.name,
+        name: p.fullName ?? old?.ownName,
         avatarUrl: p.avatarUrl ?? old?.avatarUrl,
         role: old?.role,
         frameUrl: old?.frameUrl,
-        entryUrl: old?.entryUrl,
+        // Their profile's entry banner when the room's list didn't bring one
+        entryUrl: old?.entryUrl ?? p.fx?.entry?.url,
         vipLevel: (p.vipLevel ?? 0) > 0 ? p.vipLevel : old?.vipLevel,
         level: p.level ?? old?.level,
         // Their profile's effects (bubble, frame, badge) when the participant list didn't bring any
         fx: (old?.fx == null || old!.fx.isEmpty) ? (p.fx ?? VipFx.none) : old.fx,
       );
+      // A newcomer waiting for their entry banner gets it now, not at the next refresh of the room's list
+      _playWaiting();
     } catch (_) {}
   }
 
@@ -525,7 +548,7 @@ class RoomSession extends ChangeNotifier {
             ? p
             : RoomPerson(
                 userId: p.userId,
-                name: p.name ?? old.name,
+                name: p.ownName ?? old.ownName,
                 avatarUrl: p.avatarUrl ?? old.avatarUrl,
                 role: p.role,
                 frameUrl: old.frameUrl,
@@ -1039,8 +1062,34 @@ class RoomSession extends ChangeNotifier {
   }
 
   void _onChat(dynamic body) {
+    final d = obj(body);
+    if (d?['type'] == 'DELETED' && d?['messageId'] != null) {
+      _dropChat('${d!['messageId']}');
+      return;
+    }
     final m = RoomChatLine.read(body);
     if (m != null) _addChat(m);
+  }
+
+  /// An unsent message leaves the chat (its key stays known, so it can't come back).
+  void _dropChat(String messageId) {
+    if (_disposed) return;
+    _chatKeys.add('id:$messageId');
+    chat.removeWhere((m) => m.id == messageId);
+    _notify();
+  }
+
+  /// Unsend your own message for everyone. Returns an error to show, or null.
+  Future<String?> unsendChat(RoomChatLine m) async {
+    final id = m.id;
+    if (id == null) return "This message can't be unsent.";
+    try {
+      await unsendRoomChat(room.id, id);
+      _dropChat(id);
+      return null;
+    } catch (e) {
+      return e is ApiError && e.message.isNotEmpty ? e.message : "Couldn't unsend. Try again.";
+    }
   }
 
   void _onGift(dynamic body) {
@@ -1145,17 +1194,25 @@ class RoomSession extends ChangeNotifier {
 
   /// Could someone else really be sending a song now? A song goes out as a "music:" track (website) or inside the mic
   /// of the owner or an admin on a seat (app). With neither, the room's "now playing" is a left-over of someone gone.
+  ///
+  /// A song from the app is only believed while its "playing" message is recent (a song is rarely over 8 minutes; the
+  /// message comes again on every play / pause / next): an old one left behind by someone whose phone closed must
+  /// never block the room's music (owner, 2026-12-09).
   bool get songAlive {
     final r = _lk;
-    if (r == null || voice != VoiceStatus.connected) return true;
+    if (r == null || voice != VoiceStatus.connected) return false;
+    final fresh = _songOnAirAt != null && DateTime.now().difference(_songOnAirAt!) < const Duration(minutes: 8);
     for (final p in r.remoteParticipants.values) {
       final pubs = p.audioTrackPublications;
       if (pubs.any((x) => x.name.startsWith(_musicPrefix))) return true;
       final id = _who(p.identity);
-      if ((state?.isStaff(id) ?? false) && (state?.seatOf(id) ?? -1) >= 0 && pubs.any((x) => !x.muted)) return true;
+      if (fresh && (state?.isStaff(id) ?? false) && (state?.seatOf(id) ?? -1) >= 0 && pubs.any((x) => !x.muted)) return true;
     }
     return false;
   }
+
+  /// When the room's "now playing" last said a song is playing.
+  DateTime? _songOnAirAt;
 
   /// The song to show: the one on air, unless it's a left-over.
   String? get airTitle => songOnAir != null && songOnAirPlaying && !songAlive ? null : songOnAir;
@@ -1168,6 +1225,7 @@ class RoomSession extends ChangeNotifier {
   void _onSongOnAir(dynamic d) {
     final t = d is Map && d['title'] is String && (d['title'] as String).isNotEmpty ? d['title'] as String : null;
     final on = t != null && d is Map && d['playing'] == true;
+    if (on) _songOnAirAt = DateTime.now();
     if (t == songOnAir && on == songOnAirPlaying) return;
     songOnAir = t;
     songOnAirPlaying = on;

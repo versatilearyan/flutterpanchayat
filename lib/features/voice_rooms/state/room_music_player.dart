@@ -243,12 +243,26 @@ class RoomMusicPlayer extends ChangeNotifier {
     _notify();
   }
 
+  /// Skip: the song now playing leaves the ordered list and the next ordered one plays.
   void next() {
     if (_queue.isEmpty) return;
-    index = (index + 1) % _queue.length;
     _failed = 0;
-    unawaited(_start(user: true));
+    unawaited(_advance(user: true));
     _notify();
+  }
+
+  /// The current song is done (ended or skipped): it leaves the ordered list, and the next ordered song plays in its
+  /// place. The list never loops back to a song that already played; when it's empty the music stops for the room.
+  Future<void> _advance({bool user = false}) {
+    if (index < _queue.length) _queue.removeAt(index);
+    if (_queue.isEmpty) {
+      index = 0;
+      _waiting = false;
+      return _stop();
+    }
+    if (index >= _queue.length) index = 0;
+    _loadedId = null;
+    return _start(user: user);
   }
 
   void seek(double t) {
@@ -409,14 +423,15 @@ class RoomMusicPlayer extends ChangeNotifier {
         _notify();
       case 'ended':
         if (old()) return null;
-        if (!repeat && _queue.length > 1) {
-          index = (index + 1) % _queue.length;
-          await _start();
-        } else {
-          // Repeat, or the queue loops: the same song plays again from the start
+        if (repeat) {
+          // Repeat: the same song plays again from the start
           seek(0);
           await _ch.invokeMethod('play').catchError((_) => null);
+        } else {
+          // The next ordered song plays (the finished one leaves the list)
+          await _advance();
         }
+        _notify();
       case 'error':
         if (old()) return null;
         playing = false;

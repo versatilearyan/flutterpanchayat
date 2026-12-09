@@ -359,7 +359,9 @@ class _ConversationScreenState extends State<ConversationScreen> {
     final id = _convId;
     final c = id == null ? null : chat.conversation(id);
     final group = c?.group ?? false;
-    final official = c?.systemConversation == true || c?.official == true;
+    // Sarpanch / Munshi ji: read-only. An Official ID (001, 002, ...) has the blue tick but is a normal chat
+    final readOnly = c?.systemConversation == true;
+    final official = readOnly || c?.official == true;
     final otherId = widget.userId ?? c?.otherUserId;
     final name = c?.otherName ?? widget.name ?? (group ? 'Group' : 'Chat');
     final avatar = c?.otherAvatarUrl ?? widget.avatarUrl ?? (group ? null : chat.avatarOf(otherId));
@@ -395,7 +397,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {
-                if (official) {
+                if (readOnly) {
                   if (c?.systemKind != 'MUNSHI') pushPage(context, const SarpanchScreen());
                 } else if (group) {
                   if (c != null) openGroupInfo(context, c);
@@ -422,7 +424,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
             ]),
             ),
             actions: [
-              if (id != null && !official) IconButton(icon: const Icon(LucideIcons.ellipsisVertical, size: 20), onPressed: () => _menu(c)),
+              if (id != null && !readOnly) IconButton(icon: const Icon(LucideIcons.ellipsisVertical, size: 20), onPressed: () => _menu(c)),
             ],
             bottom: PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1, color: P.line)),
           ),
@@ -440,7 +442,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     ]),
                   ),
                   if (_picked != null) _PickedBar(bytes: _picked!.bytes, onCancel: () => setState(() => _picked = null), onSend: _sendPicked),
-                  if (official)
+                  if (readOnly)
                     const _InfoBar(icon: LucideIcons.shieldCheck, text: "This is an official account. You can't reply here.")
                   else if (c?.blockedByMe == true)
                     _InfoBar(icon: LucideIcons.ban, text: 'You blocked $name. Unblock from the menu to message again.')

@@ -3,6 +3,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:panchayat/features/profile/data/remarks.dart';
 import 'package:panchayat/core/network/api_client.dart';
 
 const chatPageSize = 30;
@@ -128,7 +129,12 @@ class RoomRef {
 class ChatConversation {
   final String id;
   final String? otherUserId;
-  final String? otherName;
+
+  /// Their own name (a group: its name).
+  final String? ownName;
+
+  /// What's shown: the private name you gave them ("Change name"; only you see it), else their own.
+  String? get otherName => (!group ? Remarks.of(otherUserId) : null) ?? ownName;
   final String? otherAvatarUrl;
   final String? lastMessage;
   final String? lastMessageType;
@@ -158,7 +164,7 @@ class ChatConversation {
   const ChatConversation({
     required this.id,
     this.otherUserId,
-    this.otherName,
+    String? otherName,
     this.otherAvatarUrl,
     this.lastMessage,
     this.lastMessageType,
@@ -180,13 +186,13 @@ class ChatConversation {
     this.pinned = false,
     this.official = false,
     this.otherRoom,
-  });
+  }) : ownName = otherName;
 
   ChatConversation copyWith({int? unreadCount, String? lastMessage, String? lastMessageType, String? lastAt, String? lastSenderId, bool? muted, bool? pendingRequest, bool? blockedByMe}) =>
       ChatConversation(
         id: id,
         otherUserId: otherUserId,
-        otherName: otherName,
+        otherName: ownName,
         otherAvatarUrl: otherAvatarUrl,
         lastMessage: lastMessage ?? this.lastMessage,
         lastMessageType: lastMessageType ?? this.lastMessageType,

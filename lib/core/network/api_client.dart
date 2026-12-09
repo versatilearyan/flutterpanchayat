@@ -18,6 +18,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:panchayat/core/config/config.dart';
+import 'package:panchayat/core/config/app_version.dart';
 import 'package:panchayat/core/storage/token_store.dart';
 
 const _defaultTimeout = Duration(seconds: 15);
@@ -109,6 +110,8 @@ class Api {
   Map<String, String> get _baseHeaders => {
         'Accept': 'application/json',
         if (sendNgrokHeader) 'ngrok-skip-browser-warning': '1',
+        // Which app and version (admin panel > Play Store numbers); not on the web build, where it would need CORS
+        if (!kIsWeb) 'X-Panchayat-App': 'android/$appVersion',
       };
 
   /// One request with a hard overall [timeout]; network failures become [ApiError].

@@ -233,6 +233,31 @@ class ChatStore extends ChangeNotifier {
 
   Future<void> retryThread(String id) => _loadPage(id, 0);
 
+  /// Quietly catches up on what came while the app was away or offline (LiveRefresh): the unread count, the chat list
+  /// and the newest messages of the chats open now, merged in place (no spinner, the list doesn't jump).
+  Future<void> catchUp() async {
+    await refreshUnread();
+    if (inbox != null && !inboxLoading) {
+      try {
+        final list = await getConversations(myId);
+        inbox = list;
+        inboxError = null;
+        notifyListeners();
+      } catch (_) {}
+    }
+    for (final id in [..._open]) {
+      final t = threads[id];
+      if (t == null || t.loading) continue;
+      try {
+        final p = await getMessages(id, page: 0);
+        t.messages = mergeMessages(t.messages, p.messages);
+        t.error = null;
+        notifyListeners();
+        unawaited(_markRead(id));
+      } catch (_) {}
+    }
+  }
+
   Future<void> _markRead(String id) async {
     final i = inbox?.indexWhere((c) => c.id == id) ?? -1;
     if (i >= 0 && (inbox![i].unreadCount ?? 0) > 0) {

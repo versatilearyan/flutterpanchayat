@@ -1,6 +1,9 @@
 package world.panchayat.panchayat
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -55,6 +58,12 @@ object MusicMixer {
   @Volatile private var voiceOn = true
   @Volatile private var speakerOn = true
   private var hookedTo: AudioProcessingController? = null
+
+  /** When WebRTC last asked for what this phone plays / sends (System.nanoTime). Alone in a room WebRTC plays nothing,
+   *  so the song is played here by [localLoop] instead (and moved along by it when the mic isn't running either). */
+  @Volatile private var lastRender = 0L
+  @Volatile private var lastCapture = 0L
+  private var localThread: Thread? = null
   private var cacheDir: File? = null
 
   fun attach(context: Context, c: MethodChannel) {
@@ -73,6 +82,7 @@ object MusicMixer {
             hook()
             song?.ended = false
             playing = song != null
+            startLocal()
             result.success(playing)
           }
           "pause" -> { playing = false; result.success(true) }
@@ -132,6 +142,77 @@ object MusicMixer {
   private fun stop() {
     playing = false
     song = null
+  }
+
+  private fun recent(t: Long) = System.nanoTime() - t < 400_000_000L
+
+  /** Starts the stand-in player once (it idles while WebRTC plays the song itself). */
+  @Synchronized private fun startLocal() {
+    if (localThread?.isAlive == true) return
+    localThread = Thread { localLoop() }.apply { name = "music-local"; isDaemon = true; start() }
+  }
+
+  /** Plays the song on this phone when WebRTC isn't playing anything (you're alone in the room). */
+  private fun localLoop() {
+    var track: AudioTrack? = null
+    var trackRate = 0
+    var idleSince = System.nanoTime()
+    try {
+      while (true) {
+        val s = song
+        val want = playing && s != null && speakerOn && !recent(lastRender)
+        if (!want || s == null) {
+          track?.let { try { it.pause(); it.flush() } catch (_: Exception) {} }
+          // Nothing to do for a while (no song, or WebRTC plays it): the thread ends, and starts again with the next song
+          if (System.nanoTime() - idleSince > 30_000_000_000L && (song == null || !playing)) break
+          Thread.sleep(60)
+          continue
+        }
+        idleSince = System.nanoTime()
+        if (track == null || trackRate != s.rate) {
+          track?.release()
+          trackRate = s.rate
+          val min = AudioTrack.getMinBufferSize(trackRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+          track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(trackRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(max(min, trackRate / 5 * 2))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        }
+        val t = track ?: continue
+        if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
+        val n = max(1, s.rate / 20) // 50 ms
+        val drive = !recent(lastCapture) // the mic isn't running: this player moves the song along
+        // Its own place in the song, kept within 0.3 s of what goes out to the room
+        if (!drive && kotlin.math.abs(s.renderPos - s.capturePos) > s.rate * 0.3) s.renderPos = s.capturePos
+        val from = if (drive) s.capturePos else s.renderPos
+        val arr = s.pcm
+        val have = s.decoded
+        val out = ShortArray(n)
+        val g = volume
+        var p = from.toInt()
+        var k = 0
+        while (k < n && p + 1 < have && p < arr.size) {
+          out[k++] = (arr[p++] * g).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        if (k > 0) t.write(out, 0, k) else Thread.sleep(20)
+        if (song === s) s.renderPos = p.toDouble()
+        if (drive && song === s) {
+          s.capturePos = p.toDouble()
+          if (s.done && p + 1 >= s.decoded && !s.ended) {
+            s.ended = true
+            playing = false
+            emit("ended", s.id)
+          }
+        }
+      }
+    } catch (_: Throwable) {
+      // The stand-in player failed: the song still goes out to the room
+    } finally {
+      try { track?.release() } catch (_: Exception) {}
+      synchronized(this) { if (localThread === Thread.currentThread()) localThread = null }
+    }
   }
 
   /** The song's file: read straight from its link, or downloaded first when this phone can't stream that link. */
@@ -206,6 +287,7 @@ object MusicMixer {
         if (song === s) {
           playing = true
           answer(true)
+          startLocal()
         }
         val info = MediaCodec.BufferInfo()
         var inputDone = false
@@ -310,6 +392,7 @@ object MusicMixer {
     override fun initialize(sampleRateHz: Int, numChannels: Int) {}
     override fun reset(newRate: Int) {}
     override fun process(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
+      lastCapture = System.nanoTime()
       val s = song
       val on = playing && s != null
       if (!on && voiceOn) return
@@ -332,6 +415,7 @@ object MusicMixer {
     override fun initialize(sampleRateHz: Int, numChannels: Int) {}
     override fun reset(newRate: Int) {}
     override fun process(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
+      lastRender = System.nanoTime()
       if (!speakerOn) {
         val all = buffer.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
         for (i in 0 until all.capacity()) all.put(i, 0f)

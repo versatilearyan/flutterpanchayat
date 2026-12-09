@@ -462,7 +462,7 @@ class _Stat extends StatelessWidget {
 
 /// What Refer & earn pays right now (lib/api/referral-rates.ts): the inviter's coins per friend and the new user's
 /// welcome red packet. Kept for a minute.
-typedef ReferralRates = ({bool enabled, int reward, int welcomeGift});
+typedef ReferralRates = ({bool enabled, int reward, int welcomeGift, int codeBonus});
 ReferralRates? _rates;
 DateTime? _ratesAt;
 
@@ -471,7 +471,7 @@ Future<ReferralRates?> referralRates() async {
   try {
     final d = obj(await Api.instance.call('/api/v1/referrals/rates', auth: true, forbiddenIsAccess: true)) ?? const {};
     int n(dynamic v) => max(0, numOf(v)?.toInt() ?? 0);
-    _rates = (enabled: d['enabled'] != false, reward: n(d['reward']), welcomeGift: n(d['welcomeGift']));
+    _rates = (enabled: d['enabled'] != false, reward: n(d['reward']), welcomeGift: n(d['welcomeGift']), codeBonus: n(d['codeBonus']));
     _ratesAt = DateTime.now();
     return _rates;
   } catch (_) {
@@ -483,6 +483,23 @@ Future<ReferralRates?> referralRates() async {
 const _refKey = 'panchayat-ref';
 Future<void> rememberReferral(String code) async {
   if (RegExp(r'^\d{4,12}$').hasMatch(code)) await (await SharedPreferences.getInstance()).setString(_refKey, code);
+}
+
+/// The friend's code kept on this phone (from an invite link or the sign-up form), or ''.
+Future<String> rememberedReferral() async => (await SharedPreferences.getInstance()).getString(_refKey) ?? '';
+
+/// Forget the kept code (the sign-up form's box was emptied).
+Future<void> forgetReferral() async => (await SharedPreferences.getInstance()).remove(_refKey);
+
+/// The sign-up form's "Referral code" box, checked before the profile is saved: null when it's a real friend's code,
+/// else what to show under the box.
+Future<String?> checkReferral(String code) async {
+  try {
+    final d = obj(await Api.instance.call('/api/v1/referrals/check?code=${Uri.encodeQueryComponent(code)}', auth: true, forbiddenIsAccess: true)) ?? const {};
+    return d['valid'] == true ? null : (str(d['message']) ?? 'Ye referral code sahi nahi hai.');
+  } catch (e) {
+    return e is ApiError && e.message.isNotEmpty ? e.message : "Couldn't check the code. Try again.";
+  }
 }
 
 /// Signed up with a finished profile: tell the server who invited you (POST /referrals/apply, once).

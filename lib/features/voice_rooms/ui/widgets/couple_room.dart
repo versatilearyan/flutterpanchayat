@@ -33,6 +33,10 @@ bool isCoupleRoom(VoiceRoom room) => room.settings['cpRoom'] == true || room.nam
 String shownRoomName(VoiceRoom room) => isCoupleRoom(room) ? coupleNames(room) : room.name;
 String coupleNames(VoiceRoom room) => room.name.replaceFirst(coupleMark, '').trim();
 
+/// Is this [userId]'s Couple Room: either partner's, whoever of the two made it?
+bool isCoupleRoomOf(VoiceRoom room, String? userId) =>
+    userId != null && isCoupleRoom(room) && ('${room.settings['cpA'] ?? ''}' == userId || '${room.settings['cpB'] ?? ''}' == userId);
+
 /// May this person go in? Anyone may enter a normal room; a Couple Room only its two partners. (One made before the
 /// partners were saved: the server decides.)
 bool mayEnterCoupleRoom(VoiceRoom room, String myId) {
@@ -543,9 +547,9 @@ class CoupleScreenState extends State<CoupleScreen> {
 
   Future<void> _close() async {
     if (_mine != null && _localOnly) return setState(() => _mine = null);
-    if (m.video == null || !_staff) return;
+    if (!_staff) return;
     _mine = null;
-    await m.removeVideo();
+    if (m.video != null) await m.removeVideo();
     // Back to an ordinary voice room once the screen is closed
     if (m.mode == 'WATCH') await m.setMode('VOICE');
   }
@@ -569,15 +573,38 @@ class CoupleScreenState extends State<CoupleScreen> {
         builder: (context, _) {
           final shared = m.video;
           final title = _mine?.title ?? shared?.title;
-          if (title == null) return const SizedBox.shrink();
+          if (title == null) {
+            if (m.mode != 'WATCH' || !_staff) return const SizedBox.shrink();
+            // YouTube mode is on but nothing plays yet: the place to add the link
+            return Container(
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: .45), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0x66FF8FB0))),
+              child: Row(spacing: 10, children: [
+                const YouTubeMark(width: 24, height: 16),
+                Expanded(child: Text('YouTube video saath mein dekho', maxLines: 1, overflow: TextOverflow.ellipsis, style: body(12.5, weight: FontWeight.w600, color: P.cream))),
+                GestureDetector(
+                  onTap: add,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(color: const Color(0xFF14B8A6), borderRadius: BorderRadius.circular(99)),
+                    child: Text('Add a video', style: body(12, weight: FontWeight.w700, color: Colors.white)),
+                  ),
+                ),
+                GestureDetector(onTap: _close, child: Icon(LucideIcons.x, size: 18, color: P.cream)),
+              ]),
+            );
+          }
           final player = YouTubePlayerView(key: _player, media: m, canControl: _staff, onChooseAnother: add, localId: _mine != null && _mine!.id != shared?.id ? _mine!.id : null);
           final own = _mine != null && _localOnly;
+          // While typing the video is the small bar, so the keyboard leaves room for the chat
+          final small = _music || View.of(context).viewInsets.bottom > 0;
           return Container(
-            margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 10),
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(color: Colors.black.withValues(alpha: .45), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0x66FF8FB0))),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (_music)
+              if (small)
                 Padding(
                   padding: const EdgeInsets.all(8),
                   child: Row(children: [
@@ -598,10 +625,10 @@ class CoupleScreenState extends State<CoupleScreen> {
               else
                 AspectRatio(aspectRatio: 16 / 9, child: player),
               Padding(
-                padding: _music ? const EdgeInsets.fromLTRB(8, 0, 8, 8) : const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                padding: small ? const EdgeInsets.fromLTRB(8, 0, 8, 8) : const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 child: Row(spacing: 6, children: [
-                  if (!_music) const YouTubeMark(width: 20, height: 14),
-                  Expanded(child: _music ? const SizedBox() : Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(12, weight: FontWeight.w600, color: P.cream))),
+                  if (!small) const YouTubeMark(width: 20, height: 14),
+                  Expanded(child: small ? const SizedBox() : Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(12, weight: FontWeight.w600, color: P.cream))),
                   _pill(_music ? LucideIcons.video : LucideIcons.music2, _music ? 'Video' : 'Music', () => setState(() => _music = !_music)),
                   if (_staff || own) ...[
                     _pill(LucideIcons.refreshCw, 'Change', add),

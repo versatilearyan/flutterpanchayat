@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'dart:math';
 
+import 'package:panchayat/features/profile/data/remarks.dart';
 import 'package:panchayat/core/storage/snapshot.dart';
 import 'package:panchayat/core/config/config.dart' show siteUrl;
 import 'package:panchayat/core/network/api_client.dart';
@@ -129,7 +130,16 @@ class RoomStateApi {
 
 class RoomPerson {
   final String userId;
-  final String? name, avatarUrl, role, frameUrl;
+  final String? avatarUrl, role, frameUrl;
+
+  /// Their own name.
+  final String? ownName;
+
+  /// What's shown: the private name you gave them ("Change name"; only you see it), else their own.
+  String? get name => Remarks.of(userId) ?? ownName;
+
+  /// Their own name when [name] is the one you gave them, else null.
+  String? get realName => Remarks.of(userId) != null ? ownName : null;
 
   /// Their VIP entry banner (an SVGA), played once when they join the room.
   final String? entryUrl;
@@ -140,7 +150,7 @@ class RoomPerson {
 
   /// Everything they wear: frame, chat bubble, entry banner, badge (with how each is fitted).
   final VipFx fx;
-  const RoomPerson({required this.userId, this.name, this.avatarUrl, this.role, this.frameUrl, this.entryUrl, this.vipLevel, this.level, this.nameFont, this.fx = VipFx.none});
+  const RoomPerson({required this.userId, String? name, this.avatarUrl, this.role, this.frameUrl, this.entryUrl, this.vipLevel, this.level, this.nameFont, this.fx = VipFx.none}) : ownName = name;
 
   static RoomPerson? read(dynamic raw) {
     final r = obj(raw);
@@ -237,6 +247,11 @@ Future<List<RoomChatLine>> getRoomChatHistory(String roomId, {int limit = 50}) a
 
 Future<RoomChatLine?> sendRoomChatHttp(String roomId, String message) async =>
     RoomChatLine.read(await Api.instance.call('/api/voice-rooms/${Uri.encodeComponent(roomId)}/chat', method: 'POST', auth: true, forbiddenIsAccess: true, body: {'message': message}));
+
+/// Unsend your own room chat message: it disappears for everyone in the room.
+Future<void> unsendRoomChat(String roomId, String messageId) async {
+  await Api.instance.call('/api/voice-rooms/${Uri.encodeComponent(roomId)}/chat/${Uri.encodeComponent(messageId)}', method: 'DELETE', auth: true, forbiddenIsAccess: true);
+}
 
 /* ---------------- Gifts ---------------- */
 

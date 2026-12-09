@@ -326,6 +326,8 @@ class _VoiceRoomScreenState extends State<VoiceRoomScreen> with AlwaysDark {
     });
     s.addListener(_changed);
     _draft.addListener(() => setState(() {}));
+    // Holding someone's seat tags them: "@Name " goes into the chat box
+    _tagSink = _insertTag;
     _lastChat = s.chat.length;
     // A few gifts unpacked in the background once the seats have loaded, so they play at once (no waiting)
     Future<void>.delayed(const Duration(seconds: 3), () async {
@@ -353,8 +355,15 @@ class _VoiceRoomScreenState extends State<VoiceRoomScreen> with AlwaysDark {
     _media.dispose();
     _auction.dispose();
     _scroll.dispose();
+    if (_tagSink == _insertTag) _tagSink = null;
     _draft.dispose();
     super.dispose();
+  }
+
+  void _insertTag(String tag) {
+    final t = _draft.text;
+    final next = t.isEmpty || t.endsWith(' ') ? '$t$tag' : '$t $tag';
+    _draft.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: next.length));
   }
 
   void _changed() {
@@ -961,8 +970,6 @@ class _VoiceRoomScreenState extends State<VoiceRoomScreen> with AlwaysDark {
                         ),
                     ],
                   ),
-                // The couple's YouTube screen: watch a video or just listen to music together
-                if (couple && !kh && st != null) CoupleScreen(key: _coupleScreen, session: s, media: _media, toast: _toast),
                 _VoiceNotice(session: s),
                 if (st != null && (st.micOrder || st.queue.isNotEmpty)) _MicOrderBar(session: s, onTap: _queueSheet),
                 Expanded(
@@ -996,6 +1003,8 @@ class _VoiceRoomScreenState extends State<VoiceRoomScreen> with AlwaysDark {
                     ],
                   ),
                 ),
+                // The couple's YouTube screen, below the chat: watch a video or just listen to music together
+                if (couple && !kh && st != null) CoupleScreen(key: _coupleScreen, session: s, media: _media, toast: _toast),
                 // Kharidari: bids are gifts sent to the auction seat
                 if (kh)
                   KharidariBidBar(
@@ -2129,6 +2138,8 @@ class _Seat extends StatelessWidget {
     if (id != null) {
       avatar = GestureDetector(
         onTap: onTap,
+        // Press and hold to @tag them in the chat
+        onLongPress: p == null || id == session.myId ? null : () => tagRoomPerson(context, p),
         child: Stack(
           clipBehavior: Clip.none,
           alignment: Alignment.topCenter,
@@ -2914,7 +2925,53 @@ class _ChatLine extends StatelessWidget {
             opacity: v,
             child: Transform.translate(offset: Offset(0, (1 - v) * 6), child: c),
           ),
-          child: child,
+          // Hold your own message to unsend it
+          child: m.kind == 'text' && m.id != null && m.senderId != null && m.senderId == session.myId
+              ? GestureDetector(behavior: HitTestBehavior.translucent, onLongPress: () => _hold(context), child: child)
+              : child,
+        ),
+      ),
+    );
+  }
+
+  void _hold(BuildContext context) {
+    HapticFeedback.mediumImpact();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: P.surface,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (m.imageUrl == null)
+                SheetRow(
+                  icon: LucideIcons.copy,
+                  label: 'Copy',
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: m.text));
+                    Navigator.pop(sheet);
+                    if (context.mounted) showToast(context, 'Copied');
+                  },
+                ),
+              SheetRow(
+                icon: LucideIcons.undo2,
+                label: 'Unsend',
+                sub: 'Removed for everyone in this room',
+                danger: true,
+                onTap: () async {
+                  // The line itself goes away once it's unsent, so the toast hangs on the screen behind it
+                  final root = context.findAncestorStateOfType<ScaffoldState>()?.context ?? context;
+                  Navigator.pop(sheet);
+                  final err = await session.unsendChat(m);
+                  if (root.mounted) showToast(root, err ?? 'Message unsent');
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -3271,7 +3328,11 @@ class _RoomMenu extends StatelessWidget {
                             child: GestureDetector(
                               onTap: () async {
                                 Navigator.pop(context);
-                                toast(await media.setMode(id));
+                                // A Couple Room: picking YouTube goes straight to the link box
+                                final link = id == 'WATCH' && isCoupleRoom(s.room);
+                                if (link) onCoupleVideo();
+                                final err = await media.setMode(id);
+                                if (err != null) toast(err);
                               },
                               child: Container(
                                 padding: const EdgeInsets.symmetric(vertical: 10),
@@ -5453,6 +5514,55 @@ bool mentionsName(String? text, String? name) {
   });
 }
 
+/// The open room's chat box, for [tagRoomPerson].
+void Function(String tag)? _tagSink;
+
+/// Tags someone in the room chat (press and hold their seat). With a name you gave them, asks which name to use.
+Future<void> tagRoomPerson(BuildContext context, RoomPerson p) async {
+  if ((p.name ?? '').trim().isEmpty) return;
+  HapticFeedback.mediumImpact();
+  final names = tagNamesOf(p);
+  var pick = names.first;
+  if (names.length > 1) {
+    final chosen = await _openSheet<String>(
+      context,
+      (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('Tag as', style: display(17))),
+          for (final (i, n) in names.indexed)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.pop(sheet, n),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                decoration: BoxDecoration(color: P.fg(.05), borderRadius: BorderRadius.circular(16), border: Border.all(color: P.fg(.1))),
+                child: Row(children: [
+                  _PersonAvatar(url: p.avatarUrl, size: 34),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('@$n', maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14.5, weight: FontWeight.w700)),
+                      Text(i == 0 ? 'The name you gave them (only you see it)' : 'Their own name', style: body(11.5, color: P.muted)),
+                    ]),
+                  ),
+                  Icon(LucideIcons.atSign, size: 16, color: P.gold),
+                ]),
+              ),
+            ),
+        ]),
+      ),
+    );
+    if (chosen == null) return;
+    pick = chosen;
+  }
+  _tagSink?.call('@${mentionHandle(pick)} ');
+}
+
+/// The names someone can be tagged by: the name you gave them first, then their own.
+List<String> tagNamesOf(RoomPerson p) => [p.name!, if (p.realName != null && p.realName != p.name) p.realName!];
+
 /// Typing "@" in the room chat lists the people in the room; picking one puts "@Their_Name " in the message.
 class _MentionPicker extends StatelessWidget {
   final RoomSession session;
@@ -5469,10 +5579,12 @@ class _MentionPicker extends StatelessWidget {
       // Seated people, the owner and listeners, not you
       final ids = <String>{for (final id in s.state?.seats ?? const <String?>[]) ?id, if ((s.state?.ownerId ?? '').isNotEmpty) s.state!.ownerId, ...s.present}
         ..remove(s.myId);
+      // Each name they can be tagged by: the one you gave them (only you see it) and their own
       final people = [
         for (final id in ids)
-          if (s.person(id) case final p? when (p.name ?? '').trim().isNotEmpty) p,
-      ].where((p) => _norm(p.name!).contains(_norm(q))).take(6).toList();
+          if (s.person(id) case final p? when (p.name ?? '').trim().isNotEmpty)
+            for (final tag in tagNamesOf(p)) (p: p, tag: tag),
+      ].where((x) => _norm(x.tag).contains(_norm(q))).take(6).toList();
       if (people.isEmpty) return const SizedBox.shrink();
       return TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
@@ -5494,11 +5606,11 @@ class _MentionPicker extends StatelessWidget {
             shrinkWrap: true,
             padding: EdgeInsets.zero,
             children: [
-              for (final p in people)
+              for (final (:p, :tag) in people)
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
-                    final next = v.text.replaceFirst(RegExp(r'@([^\s@]{0,30})$'), '@${mentionHandle(p.name!)} ');
+                    final next = v.text.replaceFirst(RegExp(r'@([^\s@]{0,30})$'), '@${mentionHandle(tag)} ');
                     draft.value = TextEditingValue(
                       text: next,
                       selection: TextSelection.collapsed(offset: next.length),
@@ -5511,8 +5623,11 @@ class _MentionPicker extends StatelessWidget {
                         _PersonAvatar(url: p.avatarUrl, size: 28),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            p.name!,
+                          child: Text.rich(
+                            TextSpan(children: [
+                              TextSpan(text: tag),
+                              if (p.realName != null && tag != p.realName) TextSpan(text: '  your name for them', style: body(11, color: P.cream.withValues(alpha: .5))),
+                            ]),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: body(13, weight: FontWeight.w600),

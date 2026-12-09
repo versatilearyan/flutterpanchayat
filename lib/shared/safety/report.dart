@@ -13,6 +13,7 @@ import 'package:panchayat/core/network/api_client.dart';
 import 'package:panchayat/core/theme/theme.dart';
 import 'package:panchayat/features/chat/data/chat_api.dart' show setUserBlocked;
 import 'package:panchayat/features/chat/ui/chat_screen.dart' show showToast, confirmDialog, SheetRow;
+import 'package:panchayat/features/profile/data/remarks.dart';
 import 'package:panchayat/shared/widgets/kit.dart';
 
 class ReportTarget {
@@ -222,6 +223,46 @@ class _ReportSheetState extends State<_ReportSheet> {
 }
 
 /// The "⋯" on someone else's profile: report them or block them.
+/// "Change name": a private name for someone that only you see (rooms, chats, tags). Blank removes it.
+Future<void> openChangeName(BuildContext context, {required String userId, required String ownName}) async {
+  final had = Remarks.of(userId);
+  final ctl = TextEditingController(text: had ?? '');
+  final out = await showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      backgroundColor: P.surface,
+      title: Text('Change name', style: display(18)),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('A name for $ownName that only you see: in rooms, chats and when you tag them. You can still tag them by their own name too.',
+            style: body(13, color: P.cream.withValues(alpha: .75), height: 1.35)),
+        const SizedBox(height: 12),
+        TextField(
+          controller: ctl,
+          autofocus: true,
+          maxLength: Remarks.max,
+          style: body(15),
+          decoration: InputDecoration(hintText: 'Nickname', hintStyle: body(15, color: P.muted)),
+          onSubmitted: (v) => Navigator.pop(d, v),
+        ),
+      ]),
+      actions: [
+        if (had != null) TextButton(onPressed: () => Navigator.pop(d, ''), child: Text('Remove', style: body(14, weight: FontWeight.w700, color: P.coral))),
+        TextButton(onPressed: () => Navigator.pop(d), child: Text('Cancel', style: body(14, weight: FontWeight.w700, color: P.muted))),
+        TextButton(onPressed: () => Navigator.pop(d, ctl.text), child: Text('Save', style: body(14, weight: FontWeight.w800, color: P.gold))),
+      ],
+    ),
+  );
+  ctl.dispose();
+  if (out == null || !context.mounted) return;
+  if (out.trim().isEmpty && had == null) return;
+  try {
+    final saved = await Remarks.save(userId, out);
+    if (context.mounted) showToast(context, saved.isEmpty ? 'Name removed' : 'Saved. Only you see "$saved".');
+  } catch (e) {
+    if (context.mounted) showToast(context, errOr(e, "Couldn't save the name."));
+  }
+}
+
 Future<void> openProfileSafety(BuildContext context, {required String userId, required String name}) async {
   bool? blocked;
   try {
@@ -238,6 +279,15 @@ Future<void> openProfileSafety(BuildContext context, {required String userId, re
       builder: (sheet, set) => Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          SheetRow(
+            icon: LucideIcons.pencilLine,
+            label: 'Change name',
+            sub: Remarks.of(userId) != null ? '"${Remarks.of(userId)}" · only you see it' : 'Give them a nickname only you see',
+            onTap: () {
+              Navigator.pop(sheet);
+              openChangeName(context, userId: userId, ownName: name);
+            },
+          ),
           SheetRow(
             icon: LucideIcons.flag,
             label: 'Report $name',

@@ -14,6 +14,7 @@ import 'package:panchayat/shared/widgets/common.dart';
 import 'package:panchayat/shared/widgets/kit.dart';
 import 'package:panchayat/features/chat/ui/chat_screen.dart' show showToast;
 import 'package:panchayat/features/voice_rooms/ui/voice_room_screen.dart' show openRoom;
+import 'package:panchayat/features/voice_rooms/ui/widgets/couple_room.dart' show isCoupleRoom;
 
 const _nameMax = 40;
 const _minPeople = 2, _peopleMax = 50;
@@ -48,7 +49,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
   VoiceRoom? _ownPermanent;
 
   VoiceRoom? _findOwn(List<VoiceRoom> rooms, String? me) =>
-      me == null ? null : rooms.where((r) => r.ownerId == me && !r.temporary).firstOrNull;
+      me == null ? null : rooms.where((r) => r.ownerId == me && !r.temporary && !isCoupleRoom(r)).firstOrNull;
 
   @override
   void initState() {

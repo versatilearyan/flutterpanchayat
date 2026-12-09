@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart' show AudioPlayer, BytesSource;
+import 'package:panchayat/features/gifts/ui/gift_overlay.dart' show giftSoundContext;
 import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:flutter/material.dart';
@@ -270,7 +271,32 @@ class _MusicSheetState extends State<_MusicSheet> {
               ? [('ordered', 'Ordered'), ('requests', 'Requests${waiting.isEmpty ? '' : ' ${waiting.length}'}'), ('library', 'Library'), ('upload', 'Upload')]
               : [('requests', 'Requested${waiting.isEmpty ? '' : ' ${waiting.length}'}'), ('library', 'Add songs')];
           final tab = tabs.any((t) => t.$1 == _tab) ? _tab : tabs.first.$1;
+          // What the room hears now, for everyone: your own song while it plays, else the room's broadcast
+          final mineOn = player != null && !player.othersPlaying && (player.playing || player.pos > 0) ? player.current : null;
+          final airTitle = mineOn?.title ?? now?.title ?? s.airTitle;
+          final airSub = mineOn != null ? mineOn.artist : now != null ? s.nameOf(now.userId) : '';
+          final airOn = mineOn != null ? player!.playing : (now != null || (s.airTitle != null && s.songOnAirPlaying));
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(color: _blue.withValues(alpha: .1), borderRadius: BorderRadius.circular(16), border: Border.all(color: _blue.withValues(alpha: .3))),
+              child: Row(children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [Color(0xFF3A2D6B), Color(0xFF111111)])),
+                  child: const Icon(LucideIcons.disc3, size: 20, color: Color(0xFF7FB6FF)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(airTitle == null ? 'NOTHING PLAYING' : airOn ? 'NOW PLAYING' : 'PAUSED', style: body(10.5, weight: FontWeight.w800, color: const Color(0xFF7FB6FF))),
+                    Text(airTitle == null ? 'Order a song to start the music' : '$airTitle${airSub.isEmpty ? '' : ' · $airSub'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: body(13.5, weight: FontWeight.w700)),
+                  ]),
+                ),
+              ]),
+            ),
             if (!staff)
               Container(
                 margin: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -669,6 +695,8 @@ class _UploadState extends State<_Upload> {
   Future<int> _duration(Uint8List bytes, String name) async {
     final a = AudioPlayer();
     try {
+      // Only reads the length: never takes the audio focus from the room's call
+      await a.setAudioContext(giftSoundContext);
       await a.setSource(BytesSource(bytes, mimeType: name.toLowerCase().endsWith('.m4a') ? 'audio/mp4' : 'audio/mpeg'));
       final d = await a.getDuration().timeout(const Duration(seconds: 5));
       return d?.inSeconds ?? 0;

@@ -2,10 +2,13 @@
 /// server, your Active Level from GET /users/me/stats, the ways to earn EXP, and your Charm ladder.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:panchayat/core/network/api_client.dart';
+import 'package:panchayat/features/profile/data/charm_ladder.dart';
 import 'package:panchayat/features/profile/data/users_api.dart';
 import 'package:panchayat/core/theme/theme.dart';
 import 'package:panchayat/shared/widgets/badges.dart' as badges;
@@ -51,6 +54,8 @@ class _StatsScreenState extends State<StatsScreen> {
   @override
   void initState() {
     super.initState();
+    // Fresh badge pictures from Admin > Charm levels each time Stats opens
+    unawaited(CharmLadder.refresh());
     getMyStats().then((s) => mounted ? setState(() => _stats = s) : null).catchError((_) => null);
     Future<void> grab(String path, void Function(Map<String, dynamic> d) use) async {
       try {
