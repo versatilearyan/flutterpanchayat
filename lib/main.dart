@@ -1,85 +1,56 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svga/flutter_svga.dart';
 
-import 'auth/token_store.dart';
-import 'screens/complete_profile_screen.dart';
-import 'screens/shell.dart';
-import 'screens/sign_in_screen.dart';
-import 'state/session.dart';
-import 'theme.dart';
+import 'package:panchayat/features/profile/data/charm_ladder.dart';
+import 'package:panchayat/core/debug/paint_probe.dart';
+import 'package:panchayat/core/warmup.dart';
+import 'package:panchayat/core/storage/snapshot.dart';
+import 'package:panchayat/app.dart';
+import 'package:panchayat/core/panchayat_binding.dart';
+import 'package:panchayat/core/theme/day_night.dart';
+import 'package:panchayat/core/native/deep_links.dart';
+import 'package:panchayat/core/storage/token_store.dart';
+import 'package:panchayat/features/authentication/state/session.dart';
+import 'package:panchayat/features/market/state/play_store.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  // Animations keep playing in battery saver (only quality drops): core/panchayat_binding.dart
+  PanchayatBinding.ensureInitialized();
+  // A widget error shows a quiet empty box in release builds instead of a red screen
+  if (kReleaseMode) ErrorWidget.builder = (_) => const SizedBox.shrink();
+  FlutterError.onError = (d) {
+    probeBrokenPaint(d);
+    // Debug builds print every error in full (not just the first), so each layout problem names its widget.
+    if (kDebugMode) {
+      FlutterError.dumpErrorToConsole(d, forceReport: true);
+    } else {
+      FlutterError.presentError(d);
+    }
+  };
+  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   // Animations stay on the phone after the first download (the web keeps heavy files 30 days)
   SVGACache.shared
     ..setMaxAge(const Duration(days: 30))
     ..setMaxCacheSize(300 * 1024 * 1024);
-  await TokenStore.instance.init();
-  final session = Session();
-  runApp(PanchayatApp(session: session));
-  session.start();
-}
-
-/// Gives every screen the session (who is signed in, profile, coins).
-class SessionScope extends InheritedNotifier<Session> {
-  const SessionScope({super.key, required Session session, required super.child}) : super(notifier: session);
-
-  static Session of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<SessionScope>()!.notifier!;
-
-  /// The session without listening for changes (for button handlers).
-  static Session read(BuildContext context) => context.getInheritedWidgetOfExactType<SessionScope>()!.notifier!;
-}
-
-class PanchayatApp extends StatelessWidget {
-  final Session session;
-  const PanchayatApp({super.key, required this.session});
-
-  @override
-  Widget build(BuildContext context) => SessionScope(
-        session: session,
-        child: MaterialApp(
-          title: 'Panchayat',
-          debugShowCheckedModeBanner: false,
-          theme: panchayatTheme(),
-          // On a wide screen (web on a laptop) keep the phone-sized app in the middle, like the web app does
-          builder: (context, child) => ColoredBox(
-            color: Colors.black,
-            child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480), child: child)),
-          ),
-          home: const _Root(),
-        ),
-      );
-}
-
-class _Root extends StatelessWidget {
-  const _Root();
-
-  @override
-  Widget build(BuildContext context) {
-    final s = SessionScope.of(context);
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 250),
-      child: switch (s.status) {
-        SessionStatus.loading => const _Splash(key: ValueKey('splash')),
-        SessionStatus.signedOut => const SignInScreen(key: ValueKey('signin')),
-        SessionStatus.needsProfile => const CompleteProfileScreen(key: ValueKey('profile')),
-        SessionStatus.signedIn => const Shell(key: ValueKey('shell')),
-      },
-    );
-  }
-}
-
-class _Splash extends StatelessWidget {
-  const _Splash({super.key});
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Image.asset('assets/brand/logo.png', width: 200),
-            const SizedBox(height: 24),
-            const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: P.gold)),
-          ]),
-        ),
-      );
+  await Future.wait([TokenStore.instance.init(), Snapshot.init()]);
+  final container = ProviderContainer();
+  // Anything thrown outside a widget (a timer, a stream) is logged, never a crash
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('Uncaught: $error\n$stack');
+    return true;
+  };
+  DayNight.start();
+  // The admins' charm ladder (kept copy now, fresh one in the background)
+  CharmLadder.start();
+  runApp(UncontrolledProviderScope(container: container, child: const PanchayatApp()));
+  container.read(sessionProvider).start();
+  // Downloads what the app will show (gifts, covers, your frame …) ahead, quietly, after sign-in
+  Warmup.watch(container.read(sessionProvider));
+  // Google Play purchases (and any that were paid for but not credited before the app closed)
+  PlayStore.instance.watch(container.read(sessionProvider));
+  DeepLinks.start();
 }

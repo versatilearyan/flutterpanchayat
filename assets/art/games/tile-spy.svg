@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="spyTileSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d2a6b"/>
+      <stop offset="1" stop-color="#3b6fd0"/>
+    </linearGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#spyTileSky)"/>
+  <circle cx="96" cy="22" r="9" fill="#fff3c4"/>
+  <path d="M0 92 Q30 76 60 88 T120 84 L120 120 L0 120Z" fill="#173a7a"/>
+  <ellipse cx="60" cy="66" rx="26" ry="27" fill="#e7a46a" stroke="#1a120c" stroke-width="2.5"/>
+  <path d="M33 56 C34 34 86 32 88 54 C76 49 46 49 33 56Z" fill="#3a2d22" stroke="#1a120c" stroke-width="2.5"/>
+  <path d="M36 55 C50 48 92 50 98 58 C84 61 54 60 36 58Z" fill="#2a1f16" stroke="#1a120c" stroke-width="2.5"/>
+  <circle cx="50" cy="66" r="7.5" fill="#141a2e"/>
+  <circle cx="70" cy="66" r="7.5" fill="#141a2e"/>
+  <path d="M57 66 L63 66" stroke="#141a2e" stroke-width="2.5"/>
+  <path d="M60 78 C54 74 44 75 39 81 C45 80 49 83 54 82 C58 81 59 80 60 79 C61 80 62 81 66 82 C71 83 75 80 81 81 C76 75 66 74 60 78Z" fill="#1d140e"/>
+  <circle cx="92" cy="92" r="12" fill="#bfe6ff" fill-opacity="0.6" stroke="#c9952e" stroke-width="4"/>
+  <line x1="100" y1="101" x2="110" y2="112" stroke="#5b3816" stroke-width="5" stroke-linecap="round"/>
+  <path d="M20 18 C20 12 30 11 30 18 C30 23 25 23 25 28" stroke="#5a2a06" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <path d="M20 18 C20 12 30 11 30 18 C30 23 25 23 25 28" stroke="#ffd24a" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <circle cx="25" cy="33" r="2.5" fill="#ffd24a" stroke="#5a2a06" stroke-width="1"/>
+</svg>

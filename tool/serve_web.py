@@ -13,6 +13,10 @@ For real hosting, set up the same rule on your host (Nginx, Vercel, Firebase ...
 """
 import http.server
 import os
+import socket
+import ssl
+import threading
+import urllib.parse
 import socketserver
 import urllib.error
 import urllib.request
@@ -54,7 +58,48 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _websocket(self):
+        """Live chat (/backend/ws): pass the WebSocket through as raw bytes, without the page's Origin (the backend
+        only allows the real site's address there, exactly as for API calls)."""
+        target = urllib.parse.urlsplit(BACKEND)
+        secure = target.scheme == "https"
+        port = target.port or (443 if secure else 80)
+        try:
+            up = socket.create_connection((target.hostname, port), timeout=15)
+            if secure:
+                up = ssl.create_default_context().wrap_socket(up, server_hostname=target.hostname)
+            up.settimeout(None)
+        except Exception:
+            return self.send_error(502)
+        lines = [f"GET {self.path[len(PREFIX):]} HTTP/1.1", f"Host: {target.hostname}"]
+        lines += [f"{k}: {v}" for k, v in self.headers.items() if k.lower() not in ("host", "origin")]
+        up.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        down = self.connection
+
+        def pipe(a, b):
+            try:
+                while True:
+                    data = a.recv(65536)
+                    if not data:
+                        break
+                    b.sendall(data)
+            except Exception:
+                pass
+            for x in (a, b):
+                try:
+                    x.shutdown(socket.SHUT_RDWR)
+                except Exception:
+                    pass
+
+        t = threading.Thread(target=pipe, args=(up, down), daemon=True)
+        t.start()
+        pipe(down, up)
+        t.join()
+        self.close_connection = True
+
     def _route(self):
+        if self.path.startswith(PREFIX + "/") and self.headers.get("Upgrade", "").lower() == "websocket":
+            return self._websocket()
         if self.path.startswith(PREFIX + "/"):
             return self._proxy()
         if self.command != "GET" and self.command != "HEAD":
